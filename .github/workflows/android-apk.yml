@@ -38,7 +38,14 @@ jobs:
           curl --fail --location --retry 3 --max-time 180 https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_csv_2018-04.zip -o "$RUNNER_TEMP/usda-sr.zip"
           python3 tools/build_usda_catalog.py "$RUNNER_TEMP/usda-sr.zip" --output app/src/main/assets/usda_foods.tsv
       - name: Pruebas Kotlin y compilación APK debug
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug -PciVersionName=0.3.0-beta.1
+      - name: Guardar APK beta descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Recomp-0.3.0-beta.1
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
 
   signed-release:
     name: Publicar actualización firmada

@@ -13,6 +13,7 @@ android {
     }
     defaultConfig {
         applicationId = "com.recomp.app"
+        manifestPlaceholders["appLabel"] = "Recomp"
         minSdk = 26
         targetSdk = 35
         versionCode = providers.gradleProperty("ciVersionCode").orNull?.toIntOrNull() ?: 2
@@ -30,6 +31,10 @@ android {
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix = ".beta"
+            manifestPlaceholders["appLabel"] = "Recomp Beta"
+        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("recompRelease")
