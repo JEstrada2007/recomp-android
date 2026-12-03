@@ -30,6 +30,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.recomp.app.data.*
+import com.recomp.app.nutrition.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.recomp.app.ui.*
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -73,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 val latestWaist = weights.firstOrNull { it.waistCm != null }?.waistCm
                 var weightDialog by remember { mutableStateOf(false) }
                 var mealDialog by remember { mutableStateOf(false) }
+                var editingMeal by remember { mutableStateOf<MealEntry?>(null) }
                 var workoutDialog by remember { mutableStateOf(false) }
                 var cardioStartedAt by rememberSaveable { mutableLongStateOf(0L) }
                 var cardioMode by rememberSaveable { mutableStateOf("") }
@@ -192,7 +196,8 @@ class MainActivity : ComponentActivity() {
                             )
                             1 -> FoodScreen(todayMeals, profile.kcalTarget, todaysCalories, todaysProtein,
                                 onAdd = { mealDialog = true },
-                                onDelete = { item -> scope.launch { dao.deleteMeal(item) } })
+                                onDelete = { item -> scope.launch { dao.deleteMeal(item) } },
+                                onEdit = { item -> editingMeal = item; mealDialog = true })
                             2 -> {
                                 ActivityTrackingScreen(
                                     todaySteps = todayStepDay,
@@ -287,10 +292,15 @@ class MainActivity : ComponentActivity() {
                     scope.launch { dao.insertWeight(WeightEntry(date = today, weightKg = kg, waistCm = waist)) }
                     weightDialog = false
                 }
-                if (mealDialog) MealDialog(onDismiss = { mealDialog = false }) { name, kcal, protein ->
-                    scope.launch { dao.insertMeal(MealEntry(date = today, name = name, calories = kcal, proteinGrams = protein)) }
-                    mealDialog = false
-                }
+                if (mealDialog) NutritionMealDialog(
+                    existing = editingMeal,
+                    date = today,
+                    onDismiss = { mealDialog = false; editingMeal = null },
+                    onSave = { item ->
+                        scope.launch { if (item.id == 0L) dao.insertMeal(item) else dao.updateMeal(item) }
+                        mealDialog = false; editingMeal = null
+                    }
+                )
                 if (workoutDialog) WorkoutDialog(onDismiss = { workoutDialog = false }) { title, duration, notes ->
                     scope.launch { dao.insertWorkout(WorkoutEntry(date = today, name = title, minutes = duration, notes = notes)) }
                     workoutDialog = false
@@ -392,7 +402,7 @@ private fun HomeScreen(
 @Composable
 private fun FoodScreen(
     meals: List<MealEntry>, target: Int?, total: Int, protein: Double,
-    onAdd: () -> Unit, onDelete: (MealEntry) -> Unit
+    onAdd: () -> Unit, onDelete: (MealEntry) -> Unit, onEdit: (MealEntry) -> Unit
 ) {
     SectionTitle("Alimentación", "Registra lo que comes, sin alimentos prohibidos")
     Panel {
@@ -407,7 +417,12 @@ private fun FoodScreen(
             Text("Objetivo orientativo: $target kcal", color = TextMuted, fontSize = 12.sp)
         } else Text("Selecciona la fórmula metabólica en Ajustes para calcular una meta orientativa.", color = TextMuted, fontSize = 12.sp)
         Text("Proteína: ${oneDecimal(protein)} g", fontWeight = FontWeight.SemiBold)
-        Text("La necesidad de proteína cambia según tu peso, actividad y objetivos. No hay una meta universal.", color = TextMuted, fontSize = 11.sp)
+        listOf("Carbohidratos" to meals.map { it.carbohydrateGrams },
+            "Grasas" to meals.map { it.fatGrams }, "Fibra" to meals.map { it.fiberGrams }).forEach { (label, values) ->
+            val subtotal = totalKnown(values)
+            Text(label + ": " + oneDecimal(subtotal.grams) + " g" +
+                if (subtotal.missing > 0) " (subtotal; " + subtotal.missing + " sin dato)" else "")
+        }
     }
     Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
         Icon(Icons.Default.Add, null); Spacer(Modifier.width(7.dp)); Text("Registrar comida")
@@ -421,6 +436,14 @@ private fun FoodScreen(
                 Column(Modifier.weight(1f)) {
                     Text(meal.name, fontWeight = FontWeight.SemiBold)
                     Text("${meal.calories} kcal  ·  ${oneDecimal(meal.proteinGrams)} g proteína", fontSize = 12.sp, color = TextMuted)
+                    Text("C: " + (meal.carbohydrateGrams?.let(::oneDecimal) ?: "—") +
+                        " · G: " + (meal.fatGrams?.let(::oneDecimal) ?: "—") +
+                        " · Fibra: " + (meal.fiberGrams?.let(::oneDecimal) ?: "—") + " g",
+                        fontSize = 12.sp, color = TextMuted)
+                    if (meal.foodFdcId != null) Text("USDA FDC " + meal.foodFdcId, fontSize = 11.sp, color = TextMuted)
+                }
+                IconButton(onClick = { onEdit(meal) }) {
+                    Icon(Icons.Default.Edit, contentDescription = "Editar " + meal.name)
                 }
                 IconButton(onClick = { onDelete(meal) }) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar ${meal.name}", tint = TextMuted)
@@ -428,7 +451,7 @@ private fun FoodScreen(
             }
         }
     }
-    Text("Las calorías deben introducirse a partir de etiquetas o estimaciones de porciones; no se calculan automáticamente.", color = TextMuted, fontSize = 11.sp)
+    Text("Busca alimentos USDA offline o introduce los valores de una etiqueta. Los nutrientes sin dato no equivalen a cero.", color = TextMuted, fontSize = 11.sp)
 }
 
 @Composable
@@ -678,31 +701,6 @@ private fun WeightDialog(onDismiss: () -> Unit, onSave: (Double, Double?) -> Uni
 }
 
 @Composable
-private fun MealDialog(onDismiss: () -> Unit, onSave: (String, Int, Double) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var kcal by remember { mutableStateOf("") }
-    var protein by remember { mutableStateOf("") }
-    val c = kcal.toIntOrNull()
-    val p = protein.parseDecimal()
-    val valid = name.isNotBlank() && c != null && c in 0..5000 && p != null && p in 0.0..300.0
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Registrar comida") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it },
-                    label = { Text("Nombre o descripción") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                NumberInput("Calorías (kcal)", kcal, { kcal = it }, false)
-                NumberInput("Proteína (g)", protein, { protein = it })
-                Text("Introduce estimaciones a partir de etiquetas o porciones.", color = TextMuted, fontSize = 11.sp)
-            }
-        },
-        confirmButton = { TextButton(enabled = valid, onClick = { onSave(name.trim(), c!!, p!!) }) { Text("Guardar") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
-    )
-}
-
-@Composable
 private fun WorkoutDialog(onDismiss: () -> Unit, onSave: (String, Int, String) -> Unit) {
     var title by remember { mutableStateOf("Fuerza cuerpo completo") }
     var minutes by remember { mutableStateOf("35") }
@@ -740,7 +738,7 @@ private fun makeJson(
     stepDays: List<StepDay>,
     cardioSessions: List<CardioSession>
 ): String = JSONObject().apply {
-    put("format", "recomp-backup-v1")
+    put("format", "recomp-backup-v2")
     put("exported_at", LocalDate.now().toString())
     put("profile", JSONObject().apply {
         put("age", p.age); put("height_cm", p.heightCm)
@@ -757,6 +755,11 @@ private fun makeJson(
         array.put(JSONObject().apply {
             put("date", m.date); put("name", m.name)
             put("calories", m.calories); put("protein_g", m.proteinGrams)
+            put("carbohydrate_g", m.carbohydrateGrams ?: JSONObject.NULL)
+            put("fat_g", m.fatGrams ?: JSONObject.NULL)
+            put("fiber_g", m.fiberGrams ?: JSONObject.NULL)
+            put("food_fdc_id", m.foodFdcId ?: JSONObject.NULL)
+            put("portion_g", m.portionGrams ?: JSONObject.NULL)
         })
     } })
     put("step_days", JSONArray().also { array -> stepDays.forEach { d ->
