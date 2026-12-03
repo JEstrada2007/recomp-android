@@ -8,16 +8,20 @@ pluginManagement {
         }
     }
     repositories {
-        google()
         mavenCentral()
+        google {
+            content { excludeGroupByRegex("org\\.jetbrains(\\..*)?") }
+        }
         gradlePluginPortal()
     }
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
         mavenCentral()
+        google {
+            content { excludeGroupByRegex("org\\.jetbrains(\\..*)?") }
+        }
     }
 }
 rootProject.name = "Recomp"

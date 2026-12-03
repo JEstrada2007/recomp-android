@@ -1,7 +1,9 @@
 buildscript {
     repositories {
-        google()
         mavenCentral()
+        google {
+            content { excludeGroupByRegex("org\\.jetbrains(\\..*)?") }
+        }
     }
     dependencies {
         // Mantener el compilador de Kotlin alineado con Compose y KSP.
