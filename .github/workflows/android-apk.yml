@@ -31,8 +31,14 @@ jobs:
       - uses: android-actions/setup-android@v4
       - name: Instalar Android API 37.0
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
-      - name: Compilar APK debug
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+      - name: Pruebas del generador USDA
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
+      - name: Generar catálogo USDA offline
+        run: |
+          curl --fail --location --retry 3 --max-time 180 https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_csv_2018-04.zip -o "$RUNNER_TEMP/usda-sr.zip"
+          python3 tools/build_usda_catalog.py "$RUNNER_TEMP/usda-sr.zip" --output app/src/main/assets/usda_foods.tsv
+      - name: Pruebas Kotlin y compilación APK debug
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
 
   signed-release:
     name: Publicar actualización firmada
@@ -88,6 +94,11 @@ jobs:
           chmod 600 "$RUNNER_TEMP/recomp-release.jks"
           echo "RECOMP_KEYSTORE_PATH=$RUNNER_TEMP/recomp-release.jks" >> "$GITHUB_ENV"
 
+      - name: Generar catálogo USDA offline
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          curl --fail --location --retry 3 --max-time 180 https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_csv_2018-04.zip -o "$RUNNER_TEMP/usda-sr.zip"
+          python3 tools/build_usda_catalog.py "$RUNNER_TEMP/usda-sr.zip" --output app/src/main/assets/usda_foods.tsv
       - name: Compilar APK firmado
         if: steps.signing.outputs.configured == 'true'
         env:
