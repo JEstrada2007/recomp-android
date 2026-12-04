@@ -13,6 +13,7 @@ android {
     }
     defaultConfig {
         applicationId = "com.recomp.app"
+        manifestPlaceholders["appLabel"] = "Recomp"
         minSdk = 26
         targetSdk = 35
         versionCode = providers.gradleProperty("ciVersionCode").orNull?.toIntOrNull() ?: 2
@@ -30,6 +31,10 @@ android {
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix = ".beta"
+            manifestPlaceholders["appLabel"] = "Recomp Beta"
+        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("recompRelease")
@@ -45,6 +50,7 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

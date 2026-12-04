@@ -19,7 +19,12 @@ data class MealEntry(
     val date: String,
     val name: String,
     val calories: Int,
-    val proteinGrams: Double
+    val proteinGrams: Double,
+    val carbohydrateGrams: Double? = null,
+    val fatGrams: Double? = null,
+    val fiberGrams: Double? = null,
+    val foodFdcId: Long? = null,
+    val portionGrams: Double? = null
 )
 
 @Entity(tableName = "entrenamientos")
@@ -119,6 +124,7 @@ interface RecompDao {
     @Insert suspend fun insertWeight(item: WeightEntry)
     @Insert suspend fun insertMeal(item: MealEntry)
     @Insert suspend fun insertWorkout(item: WorkoutEntry)
+    @Update suspend fun updateMeal(item: MealEntry)
     @Delete suspend fun deleteMeal(item: MealEntry)
     @Delete suspend fun deleteWorkout(item: WorkoutEntry)
     @Delete suspend fun deleteWeight(item: WeightEntry)
@@ -127,7 +133,7 @@ interface RecompDao {
 @Database(
     entities = [WeightEntry::class, MealEntry::class, WorkoutEntry::class,
         StepDay::class, StepCheckpoint::class, CardioSession::class],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class RecompDatabase : RoomDatabase() {
@@ -142,13 +148,23 @@ abstract class RecompDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+                connection.execSQL("ALTER TABLE comidas ADD COLUMN carbohydrateGrams REAL")
+                connection.execSQL("ALTER TABLE comidas ADD COLUMN fatGrams REAL")
+                connection.execSQL("ALTER TABLE comidas ADD COLUMN fiberGrams REAL")
+                connection.execSQL("ALTER TABLE comidas ADD COLUMN foodFdcId INTEGER")
+                connection.execSQL("ALTER TABLE comidas ADD COLUMN portionGrams REAL")
+            }
+        }
+
         @Volatile private var instance: RecompDatabase? = null
         fun get(context: Context): RecompDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 RecompDatabase::class.java,
                 "recomp.db"
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
         }
     }
 }
