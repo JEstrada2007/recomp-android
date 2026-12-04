@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val dao = RecompDatabase.get(applicationContext).dao()
         val store = ProfileStore(applicationContext)
+        val nutritionPrefs = NutritionPreferences(applicationContext)
         setContent {
             RecompTheme {
                 val weights by dao.observeWeights().collectAsState(initial = emptyList())
@@ -66,6 +67,9 @@ class MainActivity : ComponentActivity() {
                 val cardioSessions by dao.observeCardioSessions().collectAsState(initial = emptyList())
                 val sensorState = rememberStepSensor(dao)
                 val profile by store.profile.collectAsState(initial = UserProfile())
+                val goals by nutritionPrefs.goals.collectAsState(initial = NutritionGoals())
+                val favorites by nutritionPrefs.favorites.collectAsState(initial = emptySet())
+                var goalsDialog by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
                 var tab by remember { mutableStateOf(0) }
                 val today = LocalDate.now().toString()
@@ -194,7 +198,9 @@ class MainActivity : ComponentActivity() {
                                 onMeal = { mealDialog = true },
                                 onWorkout = { workoutDialog = true }
                             )
-                            1 -> FoodScreen(todayMeals, profile.kcalTarget, todaysCalories, todaysProtein,
+                            1 -> FoodScreen(todayMeals, profile.kcalTarget, todaysCalories, todaysProtein, goals,
+                                onGoals = { goalsDialog = true },
+                                onDuplicate = { item -> scope.launch { dao.insertMeal(item.copy(id = 0, date = today)) } },
                                 onAdd = { mealDialog = true },
                                 onDelete = { item -> scope.launch { dao.deleteMeal(item) } },
                                 onEdit = { item -> editingMeal = item; mealDialog = true })
@@ -243,7 +249,7 @@ class MainActivity : ComponentActivity() {
                             else -> SettingsScreen(profile,
                                 onSave = { updated -> scope.launch { store.update(updated) } },
                                 onExport = {
-                                    exportSnapshot = makeJson(profile, weights, meals, workouts, stepDays, cardioSessions)
+                                    exportSnapshot = makeJson(profile, weights, meals, workouts, stepDays, cardioSessions, goals, favorites)
                                     exporter.launch("recomp-respaldo-$today.json")
                                 },
                                 updateMessage = updateMessage,
@@ -292,9 +298,14 @@ class MainActivity : ComponentActivity() {
                     scope.launch { dao.insertWeight(WeightEntry(date = today, weightKg = kg, waistCm = waist)) }
                     weightDialog = false
                 }
+                if (goalsDialog) NutritionGoalsDialog(goals, { goalsDialog = false }) { updated ->
+                    scope.launch { nutritionPrefs.saveGoals(updated); goalsDialog = false }
+                }
                 if (mealDialog) NutritionMealDialog(
                     existing = editingMeal,
                     date = today,
+                    favorites = favorites,
+                    onToggleFavorite = { id -> scope.launch { nutritionPrefs.toggleFavorite(id) } },
                     onDismiss = { mealDialog = false; editingMeal = null },
                     onSave = { item ->
                         scope.launch { if (item.id == 0L) dao.insertMeal(item) else dao.updateMeal(item) }
@@ -401,28 +412,22 @@ private fun HomeScreen(
 
 @Composable
 private fun FoodScreen(
-    meals: List<MealEntry>, target: Int?, total: Int, protein: Double,
+    meals: List<MealEntry>, target: Int?, total: Int, protein: Double, goals: NutritionGoals,
+    onGoals: () -> Unit, onDuplicate: (MealEntry) -> Unit,
     onAdd: () -> Unit, onDelete: (MealEntry) -> Unit, onEdit: (MealEntry) -> Unit
 ) {
     SectionTitle("Alimentación", "Registra lo que comes, sin alimentos prohibidos")
     Panel {
         Text("HOY", fontSize = 12.sp, color = TextMuted)
         Text("$total kcal", fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        if (target != null) {
-            LinearProgressIndicator(
-                progress = { (total.toFloat() / target).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(9.dp),
-                color = Purple, trackColor = Secondary, strokeCap = StrokeCap.Round
-            )
-            Text("Objetivo orientativo: $target kcal", color = TextMuted, fontSize = 12.sp)
-        } else Text("Selecciona la fórmula metabólica en Ajustes para calcular una meta orientativa.", color = TextMuted, fontSize = 12.sp)
-        Text("Proteína: ${oneDecimal(protein)} g", fontWeight = FontWeight.SemiBold)
-        listOf("Carbohidratos" to meals.map { it.carbohydrateGrams },
-            "Grasas" to meals.map { it.fatGrams }, "Fibra" to meals.map { it.fiberGrams }).forEach { (label, values) ->
-            val subtotal = totalKnown(values)
-            Text(label + ": " + oneDecimal(subtotal.grams) + " g" +
-                if (subtotal.missing > 0) " (subtotal; " + subtotal.missing + " sin dato)" else "")
-        }
+        val calorieGoal = goals.kcal ?: target?.toDouble()
+        NutritionProgressRow("Calorías", KnownTotal(total.toDouble(), 0), calorieGoal, "kcal")
+        if (goals.kcal == null && target == null) Text("Configura tu perfil o una meta manual.", color = TextMuted, fontSize = 12.sp)
+        NutritionProgressRow("Proteína", KnownTotal(protein, 0), goals.protein)
+        NutritionProgressRow("Carbohidratos", totalKnown(meals.map { it.carbohydrateGrams }), goals.carbs)
+        NutritionProgressRow("Grasas", totalKnown(meals.map { it.fatGrams }), goals.fat)
+        NutritionProgressRow("Fibra", totalKnown(meals.map { it.fiberGrams }), goals.fiber)
+        OutlinedButton(onClick = onGoals, modifier = Modifier.fillMaxWidth()) { Text("Configurar metas") }
     }
     Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
         Icon(Icons.Default.Add, null); Spacer(Modifier.width(7.dp)); Text("Registrar comida")
@@ -442,6 +447,9 @@ private fun FoodScreen(
                         fontSize = 12.sp, color = TextMuted)
                     if (meal.foodFdcId != null) Text("USDA FDC " + meal.foodFdcId, fontSize = 11.sp, color = TextMuted)
                 }
+                IconButton(onClick = { onDuplicate(meal) }) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Duplicar " + meal.name)
+                }
                 IconButton(onClick = { onEdit(meal) }) {
                     Icon(Icons.Default.Edit, contentDescription = "Editar " + meal.name)
                 }
@@ -452,6 +460,19 @@ private fun FoodScreen(
         }
     }
     Text("Busca alimentos USDA offline o introduce los valores de una etiqueta. Los nutrientes sin dato no equivalen a cero.", color = TextMuted, fontSize = 11.sp)
+}
+
+@Composable
+private fun NutritionProgressRow(label: String, total: KnownTotal, target: Double?, unit: String = "g") {
+    Text(label + ": " + oneDecimal(total.grams) + (target?.let { " / " + oneDecimal(it) } ?: "") + " " + unit,
+        fontWeight = FontWeight.SemiBold)
+    if (target != null) {
+        val progress = goalProgress(total, target)
+        LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth().height(7.dp),
+            color = Purple, trackColor = Secondary, strokeCap = StrokeCap.Round)
+        if (progress.remaining != null) Text("Restante: " + oneDecimal(progress.remaining) + " " + unit, color = TextMuted, fontSize = 11.sp)
+    }
+    if (total.missing > 0) Text("Subtotal conocido · " + total.missing + " registros sin dato", color = TextMuted, fontSize = 11.sp)
 }
 
 @Composable
@@ -736,7 +757,9 @@ private fun makeJson(
     meals: List<MealEntry>,
     workouts: List<WorkoutEntry>,
     stepDays: List<StepDay>,
-    cardioSessions: List<CardioSession>
+    cardioSessions: List<CardioSession>,
+    goals: NutritionGoals,
+    favorites: Set<Long>
 ): String = JSONObject().apply {
     put("format", "recomp-backup-v2")
     put("exported_at", LocalDate.now().toString())
@@ -745,6 +768,12 @@ private fun makeJson(
         put("starting_weight_kg", p.initialWeightKg); put("goal_weight_kg", p.goalWeightKg)
         put("formula", p.formula); put("activity", p.activity); put("objective", p.objective); put("deficit_kcal", p.deficitKcal)
     })
+    put("nutrition_goals", JSONObject().apply {
+        put("kcal", goals.kcal ?: JSONObject.NULL); put("protein_g", goals.protein ?: JSONObject.NULL)
+        put("carbohydrate_g", goals.carbs ?: JSONObject.NULL); put("fat_g", goals.fat ?: JSONObject.NULL)
+        put("fiber_g", goals.fiber ?: JSONObject.NULL)
+    })
+    put("favorite_fdc_ids", JSONArray(favorites.sorted()))
     put("weights", JSONArray().also { array -> weights.forEach { w ->
         array.put(JSONObject().apply {
             put("date", w.date); put("weight_kg", w.weightKg)

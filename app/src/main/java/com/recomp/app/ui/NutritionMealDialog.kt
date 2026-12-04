@@ -16,7 +16,7 @@ import java.io.IOException
 import java.util.Locale
 
 @Composable
-fun NutritionMealDialog(existing: MealEntry?, date: String, onDismiss: () -> Unit, onSave: (MealEntry) -> Unit) {
+fun NutritionMealDialog(existing: MealEntry?, date: String, favorites: Set<Long>, onToggleFavorite: (Long) -> Unit, onDismiss: () -> Unit, onSave: (MealEntry) -> Unit) {
     val context = LocalContext.current
     var catalog by remember { mutableStateOf<List<Food>>(emptyList()) }
     var catalogReady by remember { mutableStateOf(false) }
@@ -34,6 +34,7 @@ fun NutritionMealDialog(existing: MealEntry?, date: String, onDismiss: () -> Uni
         catalogReady = true
     }
     var useCatalog by remember { mutableStateOf(existing == null) }
+    var favoritesOnly by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Food?>(null) }
     var grams by remember { mutableStateOf("100") }
@@ -50,7 +51,13 @@ fun NutritionMealDialog(existing: MealEntry?, date: String, onDismiss: () -> Uni
     val manualProtein = number(protein)?.takeIf { it <= 10000 }
     val optionalValid = listOf(carbs, fat, fiber).all { it.isBlank() || (number(it)?.let { n -> n <= 10000 } == true) }
     val manualValid = name.isNotBlank() && manualKcal != null && manualProtein != null && optionalValid
-    val matches = remember(catalog, query) { FoodCatalog.search(catalog, query, 8) }
+    var matches by remember { mutableStateOf<List<Food>>(emptyList()) }
+    LaunchedEffect(catalog, query, favoritesOnly, favorites) {
+        matches = withContext(Dispatchers.Default) {
+            val source = if (favoritesOnly) catalog.filter { it.fdcId in favorites } else catalog
+            if (query.isBlank() && favoritesOnly) source.take(20) else FoodCatalog.search(source, query, if (favoritesOnly) 20 else 12)
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Registrar alimento" else "Editar alimento") },
@@ -64,14 +71,19 @@ fun NutritionMealDialog(existing: MealEntry?, date: String, onDismiss: () -> Uni
                     if (!catalogReady) Text("Cargando catálogo local…")
                     else if (catalogError || catalog.isEmpty()) Text("Catálogo no incluido en esta compilación. Usa el registro manual.")
                     else {
+                        FilterChip(selected = favoritesOnly, onClick = { favoritesOnly = !favoritesOnly; selected = null; query = "" },
+                            label = { Text("Favoritos (" + favorites.size + ")") })
                         OutlinedTextField(query, { query = it; selected = null }, label = { Text("Buscar: arroz, huevo, pollo…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         if (selected == null) matches.forEach { food ->
                             TextButton(onClick = { selected = food; query = food.name }) { Text(food.name) }
                         }
-                        if (selected == null && query.isNotBlank() && matches.isEmpty()) Text("Sin resultados")
+                        if (selected == null && (query.isNotBlank() || favoritesOnly) && matches.isEmpty()) Text("Sin resultados")
                         selected?.let { food ->
                             Text(food.name)
                             Text("USDA FoodData Central · FDC " + food.fdcId)
+                            OutlinedButton(onClick = { onToggleFavorite(food.fdcId) }) {
+                                Text(if (food.fdcId in favorites) "Quitar de favoritos" else "Añadir a favoritos")
+                            }
                             NutritionField("Cantidad (g)", grams) { grams = it }
                             portion?.let { p ->
                                 Text(p.roundedCalories().toString() + " kcal · P " + fmt(p.protein) +

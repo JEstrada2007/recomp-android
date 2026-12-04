@@ -48,11 +48,11 @@ jobs:
             sleep $((attempt * 10))
           done
       - name: Pruebas Kotlin y compilación APK debug
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug -PciVersionName=0.3.0-beta.1
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug -PciVersionName=0.3.0-beta.2
       - name: Guardar APK beta descargable
         uses: actions/upload-artifact@v4
         with:
-          name: Recomp-0.3.0-beta.1
+          name: Recomp-0.3.0-beta.2
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
